@@ -6,6 +6,13 @@ The project includes ready-to-build PlatformIO firmware, STEP files for the 3D-p
 
 ![Open Grid front view](pics/front.jpg)
 
+## Where to buy
+
+Available from the FREEPOET store:
+
+- [OpenGrid - Kits](https://freepoet.co.uk/products/opengrid-kits)
+- [DIY 8×8 LED and Button Board](https://freepoet.co.uk/products/diy-4-4-led-and-button-board)
+
 ## Features
 
 - 8x16 matrix layout with 128 independently readable keys.
