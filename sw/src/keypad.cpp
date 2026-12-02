@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 FREEPOET
+
 #include "keypad.h"
 
 #include <Wire.h>
+
+#include "debug_log.h"
 
 const Keypad::BoardConfig Keypad::kBoardConfigs[Keypad::kBoardCount] = {
     {0x2E, 0},
@@ -243,13 +248,13 @@ void Keypad::refreshConnection(bool force) {
                 lastSentLevels_[localToGlobalKey(boardIndex, localKey)] = 0xFF;
             }
 
-            Serial.printf("[I2C] board %u online at 0x%02X (x=%u..%u)\n",
+            OG_LOG("[I2C] board %u online at 0x%02X (x=%u..%u)\n",
                           boardIndex,
                           board.address,
                           board.xOffset,
                           static_cast<uint8_t>(board.xOffset + kBoardCols - 1));
         } else if (!isPresent && wasPresent) {
-            Serial.printf("[I2C] board %u offline at 0x%02X\n", boardIndex, board.address);
+            OG_LOG("[I2C] board %u offline at 0x%02X\n", boardIndex, board.address);
             markBoardDisconnected(boardIndex);
         }
     }
