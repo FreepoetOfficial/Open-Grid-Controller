@@ -79,6 +79,10 @@ Select the address jumpers as shown by the red circles in the image below:
 └── sw/                     # PlatformIO firmware project
     ├── platformio.ini
     └── src/
+        ├── main.cpp        # key scan / LED refresh loop, USB descriptors
+        ├── keypad.*        # I2C driver for the two 8x8 key/LED boards
+        ├── monome_grid.*   # monome serial protocol (grid commands)
+        └── debug_log.h     # optional debug output on UART0
 ```
 
 ## Firmware Build and Upload
@@ -99,7 +103,17 @@ pio run -t upload
 
 On the USB side, Open Grid uses a monome-style serial device descriptor and reports `OpenGrid` as the device ID. The firmware implements common commands such as grid size query, device ID handling, key event reporting, and single-pixel, region, and full-grid LED control. It is intended to work with music software, scripts, or custom toolchains that support monome grid devices.
 
-The current firmware focuses on providing a stable 8x16 grid interaction layer. If your software depends on more complete monome protocol behavior, test it against your target application and extend `sw/src/MonomeSerialDevice.cpp` as needed.
+Each unit reports a USB serial number of the form `m` + 7 digits, derived from the RP2040's flash unique ID, so several Open Grids can be connected to the same computer at once.
+
+The current firmware focuses on providing a stable 8x16 grid interaction layer. If your software depends on more complete monome protocol behavior, test it against your target application and extend `sw/src/monome_grid.cpp` as needed.
+
+### Debug output
+
+The USB serial port carries only the monome protocol; the firmware never prints text to it, because the host would read stray characters as key events. To see debug messages (board connect/disconnect, serial number), build with `-DOPENGRID_DEBUG_UART` and connect a 3.3 V USB-UART adapter to GP0 (TX) / GND at 115200 baud:
+
+```bash
+PLATFORMIO_BUILD_FLAGS="-DOPENGRID_DEBUG_UART" pio run -t upload
+```
 
 ## Enclosure and Assembly
 
@@ -115,3 +129,10 @@ The enclosure STEP files are in `enclosure/`:
 - Lighting, visual, and media installation control surface.
 - monome protocol learning and open-source hardware experimentation.
 - Hardware foundation for custom MIDI, OSC, or USB controllers.
+
+## License
+
+- Firmware and documentation (`sw/`, `pics/`, this README): MIT, see [`LICENSE`](LICENSE).
+- Enclosure design files (`enclosure/`): CERN-OHL-S v2, see [`enclosure/LICENSE`](enclosure/LICENSE).
+
+Copyright © 2026 FREEPOET.
