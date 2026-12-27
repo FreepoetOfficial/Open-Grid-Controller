@@ -4,6 +4,7 @@
 #include <Adafruit_TinyUSB.h>
 #include <pico/unique_id.h>
 
+#include "cdc_port.h"
 #include "debug_log.h"
 #include "keypad.h"
 #include "monome_grid.h"
@@ -19,6 +20,7 @@ char productString[] = "monome";
 // grids on one host get distinct serial numbers.
 char serialString[9] = "m0000000";
 
+CdcPort usbPort;
 MonomeGrid monome;
 Keypad grid;
 uint8_t lastLevels[Keypad::kKeyCount] = {0};
@@ -39,6 +41,24 @@ void makeSerialString() {
         serialString[i] = static_cast<char>('0' + number % 10);
         number /= 10;
     }
+}
+
+// Adafruit TinyUSB always describes the device as a composite (IAD) one. For a
+// single CDC interface that makes Windows add "&MI_00" to the instance ID and
+// ignore the serial number, so serialosc cannot match the device. Describe it
+// as a plain CDC device instead. The library has no setter for this, but the
+// device descriptor is its first member; check that before changing anything.
+void usePlainCdcDescriptor() {
+    auto *descriptor = reinterpret_cast<tusb_desc_device_t *>(&TinyUSBDevice);
+    if (descriptor->bLength != sizeof(tusb_desc_device_t) ||
+        descriptor->bDescriptorType != TUSB_DESC_DEVICE ||
+        descriptor->bDeviceClass != TUSB_CLASS_MISC) {
+        OG_LOG("[USB] unexpected descriptor layout, left unchanged\n");
+        return;
+    }
+    descriptor->bDeviceClass = TUSB_CLASS_CDC;
+    descriptor->bDeviceSubClass = 0;
+    descriptor->bDeviceProtocol = 0;
 }
 
 // Keypad indexes keys column-major: index = x * kRows + y.
@@ -85,19 +105,25 @@ void sendLeds() {
 void setup() {
     OG_LOG_BEGIN();
 
+    // The core has already started USB, so disconnect while changing the
+    // descriptors: otherwise the host may have read the old ones.
+    TinyUSBDevice.detach();
     makeSerialString();
     TinyUSBDevice.setManufacturerDescriptor(manufacturerString);
     TinyUSBDevice.setProductDescriptor(productString);
     TinyUSBDevice.setSerialDescriptor(serialString);
 
     Serial.begin(115200);
+    usePlainCdcDescriptor();
+    delay(50);
+    TinyUSBDevice.attach();
 
     const uint32_t mountDeadline = millis() + 3000;
     while (!TinyUSBDevice.mounted() && millis() < mountDeadline) {
         delay(1);
     }
 
-    monome.begin(Serial, Keypad::kCols, Keypad::kRows, "OpenGrid");
+    monome.begin(usbPort, Keypad::kCols, Keypad::kRows, "OpenGrid");
     grid.begin();
 
     OG_LOG("[USB] monome grid ready, serial %s\n", serialString);
