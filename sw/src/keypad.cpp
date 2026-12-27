@@ -279,7 +279,8 @@ bool Keypad::readDeviceInfo(uint8_t address) {
     }
 
     const uint16_t keyCount = static_cast<uint16_t>(keyCountLow) | (static_cast<uint16_t>(keyCountHigh) << 8);
-    return protocolVersion == kProtocolVersion && deviceAddress == address && keyCount >= kMinimumBoardKeyCount;
+    const bool protocolSupported = protocolVersion >= kProtocolVersionMin && protocolVersion <= kProtocolVersionMax;
+    return protocolSupported && deviceAddress == address && keyCount >= kMinimumBoardKeyCount;
 }
 
 bool Keypad::readRegister(uint8_t address, uint8_t reg, uint8_t &value) {
