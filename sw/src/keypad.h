@@ -44,7 +44,9 @@ private:
     static constexpr uint32_t kStartupIgnoreMs = 200;
     static constexpr uint32_t kScanIntervalMs = 2000;
     static constexpr uint32_t kScanIntervalDisconnectedMs = 500;
-    static constexpr uint8_t kProtocolVersion = 0x02;
+    // 0x03 keeps every command used here compatible with 0x02.
+    static constexpr uint8_t kProtocolVersionMin = 0x02;
+    static constexpr uint8_t kProtocolVersionMax = 0x03;
     static constexpr uint8_t kMinimumBoardKeyCount = kKeysPerBoard;
 
     static constexpr uint8_t kRegProtocolVersion = 0x00;
