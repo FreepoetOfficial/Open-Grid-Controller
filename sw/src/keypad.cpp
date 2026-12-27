@@ -1,6 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 FREEPOET
+
 #include "keypad.h"
 
 #include <Wire.h>
+
+#include "debug_log.h"
 
 const Keypad::BoardConfig Keypad::kBoardConfigs[Keypad::kBoardCount] = {
     {0x2E, 0},
@@ -26,38 +31,24 @@ bool Keypad::begin() {
 }
 
 void Keypad::scanKeypad() {
-    refreshConnection(false);
-
     for (uint8_t keyIndex = 0; keyIndex < kKeyCount; ++keyIndex) {
         keyPressedEdge_[keyIndex] = false;
         keyReleasedEdge_[keyIndex] = false;
     }
 
+    // After clearing the edges: a board going offline releases its held keys.
+    refreshConnection(false);
+
     const uint32_t now = millis();
-    uint8_t block[kReadBlockMax] = {0};
 
     for (uint8_t boardIndex = 0; boardIndex < kBoardCount; ++boardIndex) {
         if (!boardConnected_[boardIndex]) {
             continue;
         }
 
-        const BoardConfig &board = kBoardConfigs[boardIndex];
-        bool boardReadFailed = false;
-        bool rawStates[kKeysPerBoard] = {false};
-
-        for (uint8_t startKey = 0; startKey < kKeysPerBoard; startKey += kReadBlockMax) {
-            if (!readKeyBlock(board.address, startKey, kReadBlockMax, block)) {
-                boardReadFailed = true;
-                fullLedSync_[boardIndex] = true;
-                break;
-            }
-
-            for (uint8_t offset = 0; offset < kReadBlockMax; ++offset) {
-                rawStates[startKey + offset] = (block[offset] != 0);
-            }
-        }
-
-        if (boardReadFailed || !boardConnected_[boardIndex]) {
+        bool states[kKeysPerBoard] = {false};
+        if (!readBoardKeys(boardIndex, states)) {
+            fullLedSync_[boardIndex] = true;
             continue;
         }
 
@@ -71,27 +62,13 @@ void Keypad::scanKeypad() {
 
         for (uint8_t localKey = 0; localKey < kKeysPerBoard; ++localKey) {
             const uint8_t globalKey = localToGlobalKey(boardIndex, localKey);
-            const bool rawPressed = rawStates[localKey];
+            const bool pressed = states[localKey];
 
-            if (rawPressed == stablePressed_[globalKey]) {
-                candidateCount_[globalKey] = 0;
-                continue;
-            }
-
-            if (rawPressed == candidatePressed_[globalKey]) {
-                if (candidateCount_[globalKey] < 0xFF) {
-                    ++candidateCount_[globalKey];
-                }
-            } else {
-                candidatePressed_[globalKey] = rawPressed;
-                candidateCount_[globalKey] = 1;
-            }
-
-            if (candidateCount_[globalKey] >= kDebounceSamples) {
-                stablePressed_[globalKey] = rawPressed;
-                candidateCount_[globalKey] = 0;
-                keyPressedEdge_[globalKey] = rawPressed;
-                keyReleasedEdge_[globalKey] = !rawPressed;
+            // The boards report debounced states, so act on a change at once.
+            if (pressed != stablePressed_[globalKey]) {
+                stablePressed_[globalKey] = pressed;
+                keyPressedEdge_[globalKey] = pressed;
+                keyReleasedEdge_[globalKey] = !pressed;
             }
         }
     }
@@ -229,7 +206,7 @@ void Keypad::refreshConnection(bool force) {
         if (wasPresent) {
             isPresent = probeDevice(board.address);
         } else {
-            isPresent = probeDevice(board.address) && readDeviceInfo(board.address);
+            isPresent = probeDevice(board.address) && readDeviceInfo(board.address, boardProtocol_[boardIndex]);
         }
 
         if (isPresent && !wasPresent) {
@@ -243,13 +220,13 @@ void Keypad::refreshConnection(bool force) {
                 lastSentLevels_[localToGlobalKey(boardIndex, localKey)] = 0xFF;
             }
 
-            Serial.printf("[I2C] board %u online at 0x%02X (x=%u..%u)\n",
+            OG_LOG("[I2C] board %u online at 0x%02X (x=%u..%u)\n",
                           boardIndex,
                           board.address,
                           board.xOffset,
                           static_cast<uint8_t>(board.xOffset + kBoardCols - 1));
         } else if (!isPresent && wasPresent) {
-            Serial.printf("[I2C] board %u offline at 0x%02X\n", boardIndex, board.address);
+            OG_LOG("[I2C] board %u offline at 0x%02X\n", boardIndex, board.address);
             markBoardDisconnected(boardIndex);
         }
     }
@@ -260,8 +237,7 @@ bool Keypad::probeDevice(uint8_t address) {
     return Wire.endTransmission(true) == 0;
 }
 
-bool Keypad::readDeviceInfo(uint8_t address) {
-    uint8_t protocolVersion = 0;
+bool Keypad::readDeviceInfo(uint8_t address, uint8_t &protocolVersion) {
     uint8_t deviceAddress = 0;
     uint8_t keyCountLow = 0;
     uint8_t keyCountHigh = 0;
@@ -274,7 +250,8 @@ bool Keypad::readDeviceInfo(uint8_t address) {
     }
 
     const uint16_t keyCount = static_cast<uint16_t>(keyCountLow) | (static_cast<uint16_t>(keyCountHigh) << 8);
-    return protocolVersion == kProtocolVersion && deviceAddress == address && keyCount >= kMinimumBoardKeyCount;
+    const bool protocolSupported = protocolVersion >= kProtocolVersionMin && protocolVersion <= kProtocolVersionMax;
+    return protocolSupported && deviceAddress == address && keyCount >= kMinimumBoardKeyCount;
 }
 
 bool Keypad::readRegister(uint8_t address, uint8_t reg, uint8_t &value) {
@@ -327,9 +304,33 @@ bool Keypad::readKeyBlock(uint8_t address, uint8_t startKey, uint8_t count, uint
     return readRegisters(address, request, sizeof(request), outStates, count);
 }
 
-bool Keypad::clearAllLeds(uint8_t address) {
-    const uint8_t command[] = {kRegLedClear};
-    return writeCommand(address, command, sizeof(command)) && showLeds(address);
+bool Keypad::readBoardKeys(uint8_t boardIndex, bool *outStates) {
+    const uint8_t address = kBoardConfigs[boardIndex].address;
+
+    if (boardProtocol_[boardIndex] >= 0x03) {
+        // One 16-byte bitmap instead of two 32-byte blocks: about a quarter
+        // of the bus time, which is most of the scan period at 100 kHz.
+        const uint8_t request[] = {kRegKeyReadBitmap};
+        uint8_t bitmap[kKeyBitmapBytes] = {0};
+        if (!readRegisters(address, request, sizeof(request), bitmap, sizeof(bitmap))) {
+            return false;
+        }
+        for (uint8_t key = 0; key < kKeysPerBoard; ++key) {
+            outStates[key] = (bitmap[key / 8] >> (key % 8)) & 1;
+        }
+        return true;
+    }
+
+    uint8_t block[kReadBlockMax] = {0};
+    for (uint8_t startKey = 0; startKey < kKeysPerBoard; startKey += kReadBlockMax) {
+        if (!readKeyBlock(address, startKey, kReadBlockMax, block)) {
+            return false;
+        }
+        for (uint8_t offset = 0; offset < kReadBlockMax; ++offset) {
+            outStates[startKey + offset] = (block[offset] != 0);
+        }
+    }
+    return true;
 }
 
 bool Keypad::showLeds(uint8_t address) {
@@ -364,24 +365,10 @@ uint8_t Keypad::localToGlobalKey(uint8_t boardIndex, uint8_t localKeyIndex) cons
     return static_cast<uint8_t>(globalX * kRows + localY);
 }
 
-uint8_t Keypad::globalToBoardIndex(uint8_t globalKeyIndex) const {
-    const uint8_t globalX = globalKeyIndex / kRows;
-    return static_cast<uint8_t>(globalX / kBoardCols);
-}
-
-uint8_t Keypad::globalToLocalKey(uint8_t globalKeyIndex) const {
-    const uint8_t globalX = globalKeyIndex / kRows;
-    const uint8_t globalY = globalKeyIndex % kRows;
-    const uint8_t localX = static_cast<uint8_t>(globalX % kBoardCols);
-    return static_cast<uint8_t>(localX * kRows + globalY);
-}
-
 void Keypad::resetBoardKeyState(uint8_t boardIndex) {
     for (uint8_t localKey = 0; localKey < kKeysPerBoard; ++localKey) {
         const uint8_t globalKey = localToGlobalKey(boardIndex, localKey);
         stablePressed_[globalKey] = false;
-        candidatePressed_[globalKey] = false;
-        candidateCount_[globalKey] = 0;
         keyPressedEdge_[globalKey] = false;
         keyReleasedEdge_[globalKey] = false;
     }
@@ -392,9 +379,14 @@ void Keypad::markBoardDisconnected(uint8_t boardIndex) {
     warmupFrames_[boardIndex] = 0;
     warmupUntilMs_[boardIndex] = 0;
     fullLedSync_[boardIndex] = true;
-    resetBoardKeyState(boardIndex);
 
     for (uint8_t localKey = 0; localKey < kKeysPerBoard; ++localKey) {
-        lastSentLevels_[localToGlobalKey(boardIndex, localKey)] = 0xFF;
+        const uint8_t globalKey = localToGlobalKey(boardIndex, localKey);
+        // Report held keys as released, or the host keeps them down forever.
+        const bool wasPressed = stablePressed_[globalKey];
+        stablePressed_[globalKey] = false;
+        keyPressedEdge_[globalKey] = false;
+        keyReleasedEdge_[globalKey] = wasPressed;
+        lastSentLevels_[globalKey] = 0xFF;
     }
 }

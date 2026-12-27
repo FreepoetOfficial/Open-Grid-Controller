@@ -19,8 +19,8 @@ Available from the FREEPOET store:
 - Per-key LED brightness control with 16 levels, from 0 to 15.
 - USB serial protocol compatible with the core monome grid input and LED control workflow.
 - Based on RP2040-Zero, Arduino Core, and Adafruit TinyUSB.
-- Two 8x8 [FREEPOET-Keypad](https://github.com/FREEPOET-OFFICIAL/FREEPOET_Keypad) I2C boards combine into a full 16-column grid.
-- Supports key debouncing, hot-plug detection, full LED sync, and incremental LED refresh.
+- Two 8x8 [FREEPOET-Keypad](https://github.com/FreepoetOfficial/FREEPOET_Keypad) I2C boards combine into a full 16-column grid.
+- Supports hot-plug detection, full LED sync, and incremental LED refresh.
 - Includes 3D-printable enclosure files for replication and customization.
 
 ## Product Photos
@@ -41,7 +41,7 @@ Open Grid can be used alongside other hardware controllers. The photo above show
 
 ## Bill of Materials
 
-FREEPOET OpenGrid kit: https://github.com/FREEPOET-OFFICIAL/FREEPOET_Keypad
+FREEPOET OpenGrid kit: https://github.com/FreepoetOfficial/FREEPOET_Keypad
 
 - RP2040-Zero main controller board.
 - Two 8x8 FREEPOET_Keypad key/LED boards.
@@ -79,6 +79,11 @@ Select the address jumpers as shown by the red circles in the image below:
 └── sw/                     # PlatformIO firmware project
     ├── platformio.ini
     └── src/
+        ├── main.cpp        # key scan / LED refresh loop, USB descriptors
+        ├── keypad.*        # I2C driver for the two 8x8 key/LED boards
+        ├── cdc_port.h      # USB serial stream that also works with serialosc on Windows
+        ├── monome_grid.*   # monome serial protocol (grid commands)
+        └── debug_log.h     # optional debug output on UART0
 ```
 
 ## Firmware Build and Upload
@@ -99,7 +104,23 @@ pio run -t upload
 
 On the USB side, Open Grid uses a monome-style serial device descriptor and reports `OpenGrid` as the device ID. The firmware implements common commands such as grid size query, device ID handling, key event reporting, and single-pixel, region, and full-grid LED control. It is intended to work with music software, scripts, or custom toolchains that support monome grid devices.
 
-The current firmware focuses on providing a stable 8x16 grid interaction layer. If your software depends on more complete monome protocol behavior, test it against your target application and extend `sw/src/MonomeSerialDevice.cpp` as needed.
+Each unit reports a USB serial number of the form `m` + 7 digits, derived from the RP2040's flash unique ID, so several Open Grids can be connected to the same computer at once.
+
+The current firmware focuses on providing a stable 8x16 grid interaction layer. If your software depends on more complete monome protocol behavior, test it against your target application and extend `sw/src/monome_grid.cpp` as needed.
+
+On Windows use serialosc 1.4.5 or later; older versions do not recognise the upper-cased serial number that Windows reports.
+
+### Key latency
+
+The 8x8 boards debounce their own keys, and the controller reports each change as soon as it reads it. Boards running [protocol `0x03`](https://github.com/FreepoetOfficial/FREEPOET_Keypad) firmware settle in about 4 ms and are read with a compact key bitmap. Boards with older `0x02` firmware also work, but debounce for about 50 ms.
+
+### Debug output
+
+The USB serial port carries only the monome protocol; the firmware never prints text to it, because the host would read stray characters as key events. To see debug messages (board connect/disconnect, serial number), build with `-DOPENGRID_DEBUG_UART` and connect a 3.3 V USB-UART adapter to GP0 (TX) / GND at 115200 baud:
+
+```bash
+PLATFORMIO_BUILD_FLAGS="-DOPENGRID_DEBUG_UART" pio run -t upload
+```
 
 ## Enclosure and Assembly
 
@@ -115,3 +136,10 @@ The enclosure STEP files are in `enclosure/`:
 - Lighting, visual, and media installation control surface.
 - monome protocol learning and open-source hardware experimentation.
 - Hardware foundation for custom MIDI, OSC, or USB controllers.
+
+## License
+
+- Firmware and documentation (`sw/`, `pics/`, this README): MIT, see [`LICENSE`](LICENSE).
+- Enclosure design files (`enclosure/`): CERN-OHL-S v2, see [`enclosure/LICENSE`](enclosure/LICENSE).
+
+Copyright © 2026 FREEPOET.
